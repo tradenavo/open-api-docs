@@ -1,0 +1,859 @@
+openapi: 3.1.0
+info:
+  title: TradeNavo Open API
+  version: 1.0.0
+  license:
+    name: Proprietary
+  description: |
+    TradeNavo 开放平台服务端集成接口，支持 Ed25519 非对称签名鉴权、单账户可付款资产查询、批量付款单创建/查询/取消，以及终态 Webhook 回调通知。
+
+    ### 鉴权请求头（所有接口必填）
+
+    | 请求头 | 说明 |
+    | --- | --- |
+    | `X-TradeNavo-Api-Key` | 控制台颁发的 API Key ID（如 `tn_ak_live_...`） |
+    | `X-TradeNavo-Timestamp` | Unix 秒级时间戳（允许 ±300 秒偏移） |
+    | `X-TradeNavo-Nonce` | 16–64 位随机唯一串（5 分钟防重放） |
+    | `X-TradeNavo-Signature` | Ed25519 签名（Hex 或 Base64/Base64URL） |
+servers:
+  - url: https://api.tradenavo.com
+    description: 生产环境（以实际分配域名为准）
+tags:
+  - name: 资产查询
+    description: 单账户已开通可付款稳定币资产查询
+  - name: 批量付款
+    description: 单账户批量付款单创建、查询与取消
+  - name: 付款终态 Webhook
+    description: 单账户付款单进入终态时由平台签发并推送的回调事件
+security:
+  - OpenApiKeyId: []
+paths:
+  /open/v1/single/assets:
+    get:
+      operationId: listSingleAccountPayableAssets
+      tags:
+        - 资产查询
+      summary: 查询单账户可付款资产列表
+      description: 返回当前企业单账户钱包已开通且支持付款的稳定币资产及精度信息。
+      responses:
+        "200":
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SingleAssetsResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedProblem"
+        "403":
+          $ref: "#/components/responses/ForbiddenProblem"
+        "409":
+          description: 企业尚未开通单账户钱包
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "429":
+          $ref: "#/components/responses/RateLimitedProblem"
+  /open/v1/single/batch-payments:
+    post:
+      operationId: createSingleBatchPayment
+      tags:
+        - 批量付款
+      summary: 创建单账户批量付款单
+      description: |
+        创建一笔面向 2–100 个收款人的单账户批量付款单，并进入企业出金审批流程。
+        以 `sourceRequestNo` 实现幂等：相同 `sourceRequestNo` 与相同负载返回既有订单，不同负载返回 `409 IDEMPOTENCY_CONFLICT`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBatchPaymentRequest"
+            example:
+              sourceRequestNo: erp_batch_20261229_001
+              assetId: TRON_MAINNET:USDT
+              batchName: 12月供应商结算
+              recipients:
+                - recipientId: rec_001
+                  beneficiaryName: Acme Supplier Ltd.
+                  beneficiaryReference: INV-2026-0001
+                  destinationAddress: T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb
+                  amount: "1000.5"
+                - recipientId: rec_002
+                  beneficiaryName: Beta Logistics Co.
+                  beneficiaryReference: INV-2026-0002
+                  destinationAddress: TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH
+                  amount: "500"
+      responses:
+        "201":
+          description: 批量付款单已创建并完成预检（进入 `PENDING_APPROVAL`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenBatchPaymentResponse"
+              example:
+                orderId: PAY2026122900001
+                productCode: single
+                sourceRequestNo: erp_batch_20261229_001
+                assetId: TRON_MAINNET:USDT
+                network: TRON_MAINNET
+                symbol: USDT
+                batchName: 12月供应商结算
+                status: PENDING_APPROVAL
+                closeReason: null
+                totalBeneficiaryAmount: "1500.5"
+                businessValidUntil: "2026-12-30T08:00:00Z"
+                recipients:
+                  - recipientId: rec_001
+                    beneficiaryName: Acme Supplier Ltd.
+                    beneficiaryReference: INV-2026-0001
+                    destinationAddress: T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb
+                    amount: "1000.5"
+                  - recipientId: rec_002
+                    beneficiaryName: Beta Logistics Co.
+                    beneficiaryReference: INV-2026-0002
+                    destinationAddress: TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH
+                    amount: "500"
+                transactionRefs: []
+        "202":
+          description: 批量付款单已受理但预检结果未确认（状态可能为 `CREATE_ERROR`），请通过查单接口或 Webhook 确认最终状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenBatchPaymentResponse"
+              example:
+                orderId: PAY2026122900001
+                productCode: single
+                sourceRequestNo: erp_batch_20261229_001
+                assetId: TRON_MAINNET:USDT
+                network: TRON_MAINNET
+                symbol: USDT
+                batchName: 12月供应商结算
+                status: CREATE_ERROR
+                closeReason: null
+                totalBeneficiaryAmount: "1500.5"
+                businessValidUntil: "2026-12-30T08:00:00Z"
+                recipients:
+                  - recipientId: rec_001
+                    beneficiaryName: Acme Supplier Ltd.
+                    beneficiaryReference: INV-2026-0001
+                    destinationAddress: T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb
+                    amount: "1000.5"
+                  - recipientId: rec_002
+                    beneficiaryName: Beta Logistics Co.
+                    beneficiaryReference: INV-2026-0002
+                    destinationAddress: TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH
+                    amount: "500"
+                transactionRefs: []
+        "400":
+          description: 请求参数或金额/地址格式非法
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "401":
+          $ref: "#/components/responses/UnauthorizedProblem"
+        "403":
+          $ref: "#/components/responses/ForbiddenProblem"
+        "409":
+          description: 业务状态冲突（余额不足、幂等冲突、钱包忙碌、未开通单账户钱包或未配置出金审批策略）
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "429":
+          $ref: "#/components/responses/RateLimitedProblem"
+    get:
+      operationId: getSingleBatchPaymentBySourceRequestNo
+      tags:
+        - 批量付款
+      summary: 按外部幂等单号查询批量付款单
+      parameters:
+        - name: sourceRequestNo
+          in: query
+          required: true
+          description: 创建时提交的企业侧唯一幂等单号
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenBatchPaymentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedProblem"
+        "403":
+          $ref: "#/components/responses/ForbiddenProblem"
+        "404":
+          $ref: "#/components/responses/NotFoundProblem"
+        "429":
+          $ref: "#/components/responses/RateLimitedProblem"
+  /open/v1/single/batch-payments/{orderId}:
+    get:
+      operationId: getSingleBatchPaymentByOrderId
+      tags:
+        - 批量付款
+      summary: 按订单号查询批量付款单
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          description: TradeNavo 批量付款单号
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenBatchPaymentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedProblem"
+        "403":
+          $ref: "#/components/responses/ForbiddenProblem"
+        "404":
+          $ref: "#/components/responses/NotFoundProblem"
+        "429":
+          $ref: "#/components/responses/RateLimitedProblem"
+  /open/v1/single/batch-payments/{orderId}/cancel:
+    post:
+      operationId: cancelSingleBatchPayment
+      tags:
+        - 批量付款
+      summary: 取消待审批批量付款单
+      description: 仅允许取消尚处于待审批阶段的批量付款单；进入执行阶段后将返回 `409 PAYMENT_SUBMIT_GATE_OPEN`。
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          description: TradeNavo 批量付款单号
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: 取消成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OpenBatchPaymentResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedProblem"
+        "403":
+          $ref: "#/components/responses/ForbiddenProblem"
+        "404":
+          $ref: "#/components/responses/NotFoundProblem"
+        "409":
+          description: 当前订单状态不允许取消
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetail"
+        "429":
+          $ref: "#/components/responses/RateLimitedProblem"
+webhooks:
+  payment.order.succeeded:
+    post:
+      operationId: webhookPaymentOrderSucceeded
+      tags:
+        - 付款终态 Webhook
+      summary: 付款单执行成功
+      description: |
+        单账户付款单在链上确认成功后触发（覆盖控制台发起与 Open API 发起的全来源订单）。
+        平台通过 `X-TradeNavo-Signature` 使用 Ed25519 私钥对 `<X-TradeNavo-Timestamp>.<RAW_JSON_BODY>` 签名。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventIdHeader"
+        - $ref: "#/components/parameters/WebhookTimestampHeader"
+        - $ref: "#/components/parameters/WebhookKeyIdHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentOrderWebhookEvent"
+            example:
+              eventId: evt_789012345678
+              type: payment.order.succeeded
+              occurredAt: "2026-12-29T08:15:30Z"
+              data:
+                orderId: PAY2026122900001
+                productCode: single
+                sourceSystem: OPEN_API
+                sourceRequestNo: erp_batch_20261229_001
+                assetId: TRON_MAINNET:USDT
+                network: TRON_MAINNET
+                symbol: USDT
+                totalBeneficiaryAmount: "1500.5"
+                status: SUCCEEDED
+                closeReason: null
+                resultVersion: 5
+                transactionRefs:
+                  - "0xabc123def4567890"
+      responses:
+        "200":
+          description: 业务方在 5 秒内返回任意 2xx 表示签收成功
+  payment.order.failed:
+    post:
+      operationId: webhookPaymentOrderFailed
+      tags:
+        - 付款终态 Webhook
+      summary: 付款单执行失败
+      description: 单账户付款单在执行阶段失败时触发，`closeReason` 统一脱敏为 `EXECUTION_FAILED`。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventIdHeader"
+        - $ref: "#/components/parameters/WebhookTimestampHeader"
+        - $ref: "#/components/parameters/WebhookKeyIdHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentOrderWebhookEvent"
+            example:
+              eventId: evt_789012345679
+              type: payment.order.failed
+              occurredAt: "2026-12-29T08:16:10Z"
+              data:
+                orderId: PAY2026122900002
+                productCode: single
+                sourceSystem: OPEN_API
+                sourceRequestNo: erp_batch_20261229_002
+                assetId: TRON_MAINNET:USDT
+                network: TRON_MAINNET
+                symbol: USDT
+                totalBeneficiaryAmount: "800"
+                status: FAILED
+                closeReason: EXECUTION_FAILED
+                resultVersion: 4
+                transactionRefs: []
+      responses:
+        "200":
+          description: 业务方在 5 秒内返回任意 2xx 表示签收成功
+  payment.order.canceled:
+    post:
+      operationId: webhookPaymentOrderCanceled
+      tags:
+        - 付款终态 Webhook
+      summary: 付款单已取消或审批拒绝
+      description: 单账户付款单被主动取消（`USER_CANCELLED`）或审批拒绝（`APPROVAL_REJECTED`）时触发。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventIdHeader"
+        - $ref: "#/components/parameters/WebhookTimestampHeader"
+        - $ref: "#/components/parameters/WebhookKeyIdHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentOrderWebhookEvent"
+            example:
+              eventId: evt_789012345680
+              type: payment.order.canceled
+              occurredAt: "2026-12-29T08:20:00Z"
+              data:
+                orderId: PAY2026122900003
+                productCode: single
+                sourceSystem: OPEN_API
+                sourceRequestNo: erp_batch_20261229_003
+                assetId: TRON_MAINNET:USDT
+                network: TRON_MAINNET
+                symbol: USDT
+                totalBeneficiaryAmount: "600"
+                status: CANCELED
+                closeReason: USER_CANCELLED
+                resultVersion: 3
+                transactionRefs: []
+      responses:
+        "200":
+          description: 业务方在 5 秒内返回任意 2xx 表示签收成功
+  payment.order.expired:
+    post:
+      operationId: webhookPaymentOrderExpired
+      tags:
+        - 付款终态 Webhook
+      summary: 付款单超期关闭
+      description: 单账户付款单超过业务有效期仍未完成审批或执行时触发，`closeReason` 为 `EXPIRED`。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/WebhookEventIdHeader"
+        - $ref: "#/components/parameters/WebhookTimestampHeader"
+        - $ref: "#/components/parameters/WebhookKeyIdHeader"
+        - $ref: "#/components/parameters/WebhookSignatureHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentOrderWebhookEvent"
+            example:
+              eventId: evt_789012345681
+              type: payment.order.expired
+              occurredAt: "2026-12-30T08:00:05Z"
+              data:
+                orderId: PAY2026122900004
+                productCode: single
+                sourceSystem: OPEN_API
+                sourceRequestNo: erp_batch_20261229_004
+                assetId: TRON_MAINNET:USDT
+                network: TRON_MAINNET
+                symbol: USDT
+                totalBeneficiaryAmount: "300"
+                status: EXPIRED
+                closeReason: EXPIRED
+                resultVersion: 3
+                transactionRefs: []
+      responses:
+        "200":
+          description: 业务方在 5 秒内返回任意 2xx 表示签收成功
+components:
+  parameters:
+    WebhookEventIdHeader:
+      name: X-TradeNavo-Event-Id
+      in: header
+      required: true
+      description: 全局唯一事件 ID（用于消费幂等）
+      schema:
+        type: string
+        example: evt_789012345678
+    WebhookTimestampHeader:
+      name: X-TradeNavo-Timestamp
+      in: header
+      required: true
+      description: 平台签名时的 Unix 秒级时间戳
+      schema:
+        type: string
+        example: "1766996130"
+    WebhookKeyIdHeader:
+      name: X-TradeNavo-Key-Id
+      in: header
+      required: true
+      description: 平台签名公钥 ID（对应控制台展示的 platformKeyId）
+      schema:
+        type: string
+        example: tn_wh_pk_2026_01
+    WebhookSignatureHeader:
+      name: X-TradeNavo-Signature
+      in: header
+      required: true
+      description: 小写 Hex 编码的 Ed25519 签名，签名原文为 `<X-TradeNavo-Timestamp>.<RAW_JSON_BODY>`
+      schema:
+        type: string
+        example: 8e2f...a91c
+  securitySchemes:
+    OpenApiKeyId:
+      type: apiKey
+      in: header
+      name: X-TradeNavo-Api-Key
+      description: 控制台生成的 API Key ID（如 `tn_ak_live_...`），需配合动态计算的 `X-TradeNavo-Timestamp`、`X-TradeNavo-Nonce` 与 `X-TradeNavo-Signature` 使用。
+  responses:
+    UnauthorizedProblem:
+      description: 鉴权失败（缺少签名头、时间戳超窗、Nonce 重放、Key 无效或签名不匹配）
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+    ForbiddenProblem:
+      description: 来源 IP 不在 API Key 白名单范围内
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+    NotFoundProblem:
+      description: 批量付款单不存在
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+    RateLimitedProblem:
+      description: 请求频率超过限流阈值（响应头包含 `Retry-After` 秒数）
+      headers:
+        Retry-After:
+          description: 建议重试等待秒数
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+  schemas:
+    SingleAssetsResponse:
+      type: object
+      description: 单账户已开通的可付款稳定币资产列表响应
+      required:
+        - assets
+      properties:
+        assets:
+          type: array
+          description: 当前企业单账户支持付款的稳定币资产列表
+          items:
+            $ref: "#/components/schemas/AssetItem"
+    AssetItem:
+      type: object
+      description: 单个稳定币资产及小数精度信息
+      required:
+        - assetId
+        - network
+        - symbol
+        - precision
+      properties:
+        assetId:
+          type: string
+          description: TradeNavo 全局稳定币资产标识（网络与币种组合）
+          example: TRON_MAINNET:USDT
+        network:
+          type: string
+          description: 所属区块链网络标识
+          example: TRON_MAINNET
+        symbol:
+          type: string
+          description: 稳定币符号
+          example: USDT
+        precision:
+          type: integer
+          description: 该资产允许的最大小数位数（下单金额小数位不可超过此值）
+          example: 6
+    CreateBatchPaymentRequest:
+      type: object
+      description: 创建单账户批量付款单的请求体（2–100 笔收款人）
+      required:
+        - sourceRequestNo
+        - assetId
+        - recipients
+      properties:
+        sourceRequestNo:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 企业侧唯一幂等单号
+          example: erp_batch_20261229_001
+        assetId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 稳定币资产标识（从 `GET /open/v1/single/assets` 获取）
+          example: TRON_MAINNET:USDT
+        batchName:
+          type: string
+          maxLength: 128
+          description: 可选批次名称（用于审批与对账展示）
+          example: 12月供应商结算
+        recipients:
+          type: array
+          minItems: 2
+          maxItems: 100
+          description: 收款人列表（2–100 条）
+          items:
+            $ref: "#/components/schemas/RecipientRequest"
+    RecipientRequest:
+      type: object
+      description: 批量付款单中的单条收款人明细（请求入参）
+      required:
+        - recipientId
+        - destinationAddress
+        - amount
+      properties:
+        recipientId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 批次内唯一收款人 ID（不可使用保留值 `platform-fee`）
+          example: rec_001
+        beneficiaryName:
+          type: string
+          maxLength: 128
+          description: 可选收款方名称
+          example: Acme Supplier Ltd.
+        beneficiaryReference:
+          type: string
+          maxLength: 128
+          description: 可选外部业务关联号（批次内若填写则不可重复）
+          example: INV-2026-0001
+        destinationAddress:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: 目标链上收款地址
+          example: T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb
+        amount:
+          type: string
+          description: 正数十进制字符串，小数位数不可超过资产 `precision`
+          example: "1000.50"
+    OpenBatchPaymentResponse:
+      type: object
+      description: 单账户批量付款单完整详情（仅返回收款人净额，不含手续费与内部账户引用）
+      required:
+        - orderId
+        - productCode
+        - sourceRequestNo
+        - assetId
+        - network
+        - symbol
+        - status
+        - totalBeneficiaryAmount
+        - businessValidUntil
+        - recipients
+        - transactionRefs
+      properties:
+        orderId:
+          type: string
+          description: TradeNavo 平台生成的全局唯一批量付款单号
+          example: PAY2026122900001
+        productCode:
+          type: string
+          description: 所属开放平台产品编码（固定为 `single`）
+          enum:
+            - single
+        sourceRequestNo:
+          type: string
+          description: 企业侧创建订单时提交的唯一幂等单号
+          example: erp_batch_20261229_001
+        assetId:
+          type: string
+          description: 付款使用的稳定币资产标识
+          example: TRON_MAINNET:USDT
+        network:
+          type: string
+          description: 付款资产所属区块链网络
+          example: TRON_MAINNET
+        symbol:
+          type: string
+          description: 付款资产币种符号
+          example: USDT
+        batchName:
+          type:
+            - string
+            - "null"
+          description: 批次名称（创建时未填写则为 `null`）
+          example: 12月供应商结算
+        status:
+          type: string
+          description: 付款单当前状态（`SUCCEEDED` / `FAILED` / `CANCELED` / `EXPIRED` 为终态）
+          enum:
+            - CREATE_ERROR
+            - PENDING_APPROVAL
+            - PROCESSING
+            - SUCCEEDED
+            - FAILED
+            - CANCELED
+            - EXPIRED
+        closeReason:
+          type:
+            - string
+            - "null"
+          description: 脱敏后的关闭原因（非终态或成功态为 `null`）
+          enum:
+            - USER_CANCELLED
+            - APPROVAL_REJECTED
+            - EXPIRED
+            - EXECUTION_FAILED
+            - null
+        totalBeneficiaryAmount:
+          type: string
+          description: 本批次所有收款人应付净额之和（十进制字符串，不含平台手续费）
+          example: "1500.5"
+        businessValidUntil:
+          type: string
+          format: date-time
+          description: 订单业务有效期截止时间（ISO 8601 UTC 时间），超时未完成将自动过期
+          example: "2026-12-30T08:00:00Z"
+        recipients:
+          type: array
+          description: 订单包含的收款人明细列表
+          items:
+            $ref: "#/components/schemas/OpenBatchPaymentRecipientResponse"
+        transactionRefs:
+          type: array
+          description: 去重排序后的链上交易哈希列表（未上链前为空数组）
+          items:
+            type: string
+            example: "0xabc123def4567890"
+    OpenBatchPaymentRecipientResponse:
+      type: object
+      description: 批量付款单中的单条收款人明细（响应输出）
+      required:
+        - recipientId
+        - destinationAddress
+        - amount
+      properties:
+        recipientId:
+          type: string
+          description: 批次内唯一收款人 ID
+          example: rec_001
+        beneficiaryName:
+          type:
+            - string
+            - "null"
+          description: 收款方名称（未填写时为 `null`）
+          example: Acme Supplier Ltd.
+        beneficiaryReference:
+          type:
+            - string
+            - "null"
+          description: 外部业务关联号，如发票号或对账单号（未填写时为 `null`）
+          example: INV-2026-0001
+        destinationAddress:
+          type: string
+          description: 目标链上收款地址
+          example: T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb
+        amount:
+          type: string
+          description: 该收款人应收净额（十进制字符串）
+          example: "1000.5"
+    PaymentOrderWebhookEvent:
+      type: object
+      description: 付款单终态 Webhook 回调事件信封
+      required:
+        - eventId
+        - type
+        - occurredAt
+        - data
+      properties:
+        eventId:
+          type: string
+          description: 全局唯一事件 ID，建议业务方按此字段做消费幂等去重
+          example: evt_789012345678
+        type:
+          type: string
+          description: 付款终态事件类型
+          enum:
+            - payment.order.succeeded
+            - payment.order.failed
+            - payment.order.canceled
+            - payment.order.expired
+        occurredAt:
+          type: string
+          format: date-time
+          description: 事件产生时间（ISO 8601 UTC 格式）
+          example: "2026-12-29T08:15:30Z"
+        data:
+          $ref: "#/components/schemas/PaymentOrderWebhookData"
+    PaymentOrderWebhookData:
+      type: object
+      description: 付款单终态 Webhook 的业务数据负载
+      required:
+        - orderId
+        - productCode
+        - sourceSystem
+        - assetId
+        - network
+        - symbol
+        - totalBeneficiaryAmount
+        - status
+        - resultVersion
+        - transactionRefs
+      properties:
+        orderId:
+          type: string
+          description: TradeNavo 平台批量付款单号
+          example: PAY2026122900001
+        productCode:
+          type: string
+          description: 所属产品编码（单账户固定为 `single`）
+          enum:
+            - single
+        sourceSystem:
+          type: string
+          description: 订单发起渠道（`OPEN_API` 为接口创建，`CONSOLE` 为控制台发起）
+          enum:
+            - OPEN_API
+            - CONSOLE
+        sourceRequestNo:
+          type:
+            - string
+            - "null"
+          description: 企业侧唯一幂等单号（控制台发起的订单为 `null`）
+          example: erp_batch_20261229_001
+        assetId:
+          type: string
+          description: 付款稳定币资产标识
+          example: TRON_MAINNET:USDT
+        network:
+          type: string
+          description: 付款资产所属区块链网络
+          example: TRON_MAINNET
+        symbol:
+          type: string
+          description: 付款资产币种符号
+          example: USDT
+        totalBeneficiaryAmount:
+          type: string
+          description: 收款人净额总计（十进制字符串，不含平台手续费）
+          example: "1500.5"
+        status:
+          type: string
+          description: 订单最终状态
+          enum:
+            - SUCCEEDED
+            - FAILED
+            - CANCELED
+            - EXPIRED
+        closeReason:
+          type:
+            - string
+            - "null"
+          description: 脱敏后的关闭原因（成功态为 `null`）
+          enum:
+            - USER_CANCELLED
+            - APPROVAL_REJECTED
+            - EXPIRED
+            - EXECUTION_FAILED
+            - null
+        resultVersion:
+          type: integer
+          description: 订单结果单调递增版本号，用于乱序防护与状态幂等覆盖判断
+          example: 5
+        transactionRefs:
+          type: array
+          description: 去重排序后的链上交易哈希列表（失败/取消/过期为空数组）
+          items:
+            type: string
+            example: "0xabc123def4567890"
+    ProblemDetail:
+      type: object
+      description: RFC 9457 统一错误响应结构（Content-Type 为 `application/problem+json`）
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+      properties:
+        type:
+          type: string
+          description: 错误类型 URN 标识
+          example: urn:tradenavo:problem:open-platform:INVALID_REQUEST
+        title:
+          type: string
+          description: 简短错误标题（通常与错误码一致）
+          example: INVALID_REQUEST
+        status:
+          type: integer
+          description: HTTP 状态码
+          example: 400
+        detail:
+          type: string
+          description: 面向开发者的可读错误说明
+          example: 请求参数格式非法或缺少必填参数
+        code:
+          type: string
+          description: 稳定业务或平台错误码（用于程序化分支处理）
+          example: INVALID_REQUEST
+        requestId:
+          type: string
+          description: 服务端请求追踪 ID（排查问题时请提供）
+          example: req_01jgk9x2m4p8q3w7

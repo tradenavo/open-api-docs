@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="400" height="400" role="img" aria-label="TradeNavo mark">
+  <defs>
+    <linearGradient id="tnStarGrad" x1="0.15" y1="0.95" x2="0.85" y2="0.15">
+      <stop offset="0" stop-color="#0A2D57"/>
+      <stop offset="0.55" stop-color="#0E63A8"/>
+      <stop offset="1" stop-color="#22C7EE"/>
+    </linearGradient>
+    <linearGradient id="tnRingGrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#0B2E59"/>
+      <stop offset="0.7" stop-color="#1274B8"/>
+      <stop offset="1" stop-color="#24BCEC"/>
+    </linearGradient>
+  </defs>
+  <!-- 外环：右上方留出开口，象征开放的全球贸易通路 -->
+  <path d="M 86.4 29 A 42 42 0 1 1 50 8" fill="none" stroke="url(#tnRingGrad)" stroke-width="7.5" stroke-linecap="round"/>
+  <!-- 罗盘星：NE 主指针上扬，与字母 N 同构 -->
+  <polygon points="66.5,21.4 48.3,43.7 31.8,39.5 43.7,51.7 35,76 51.7,56.3 68.2,60.5 56.3,48.3" fill="url(#tnStarGrad)" stroke="url(#tnStarGrad)" stroke-width="1.6" stroke-linejoin="round"/>
+  <!-- 中心节点：资金交汇 / 网络节点 -->
+  <circle cx="50" cy="50" r="6" fill="#FFFFFF"/>
+  <circle cx="50" cy="50" r="3.5" fill="#13B9EA"/>
+</svg>
